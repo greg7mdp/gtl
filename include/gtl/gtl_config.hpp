@@ -346,6 +346,24 @@ constexpr bool kIsArchWasm = false;
 #endif
 
 // ----------------------------------------------------------------------
+// GTL_HAS_PMR is 1 when the standard library provides std::pmr (C++17
+// <memory_resource>), in which case gtl::pmr:: container aliases using
+// std::pmr::polymorphic_allocator are defined. The feature test macro is
+// used rather than __has_include alone, as some standard libraries ship the
+// header but don't make std::pmr available on all deployment targets.
+// ----------------------------------------------------------------------
+#ifndef GTL_HAS_PMR
+    #if __has_include(<version>)
+        #include <version>
+    #endif
+    #if defined(__cpp_lib_memory_resource)
+        #define GTL_HAS_PMR 1
+    #else
+        #define GTL_HAS_PMR 0
+    #endif
+#endif
+
+// ----------------------------------------------------------------------
 // define gtl::hardware_destructive_interference_size
 // gtl defines hard coded values which are stable and do not depend on the compiler used.
 //

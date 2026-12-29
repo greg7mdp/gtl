@@ -41,6 +41,9 @@
 
 #include <gtl/gtl_config.hpp>
 #include <gtl/utils.hpp>
+#if GTL_HAS_PMR
+    #include <memory_resource>
+#endif
 
 //=========================== likely ========================================
 #undef LIKELY
@@ -1674,4 +1677,13 @@ template<class T, class A, class Predicate>
 void erase_if(vector<T, A>& v, Predicate predicate) {
     v.erase(std::remove_if(v.begin(), v.end(), std::ref(predicate)), v.end());
 }
+
+#if GTL_HAS_PMR
+namespace pmr {
+// gtl::vector using std::pmr::polymorphic_allocator, like std::pmr::vector.
+template<class T>
+using vector = gtl::vector<T, std::pmr::polymorphic_allocator<T>>;
+} // namespace pmr
+#endif // GTL_HAS_PMR
+
 } // namespace gtl

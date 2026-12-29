@@ -128,6 +128,9 @@
 #include "phmap_utils.hpp"
 
 #include <string_view>
+#if GTL_HAS_PMR
+    #include <memory_resource>
+#endif
 // clang-format on
 
 namespace gtl {
@@ -3581,9 +3584,17 @@ public:
                                                          std::is_nothrow_copy_constructible_v<allocator_type>)
         : parallel_hash_set(std::move(that), that.alloc_ref()) {}
 
-    parallel_hash_set(parallel_hash_set&& that, const allocator_type& a) {
+    parallel_hash_set(parallel_hash_set&& that, const allocator_type& a)
+        : parallel_hash_set(0, that.hash_ref(), that.eq_ref(), a) {
+        // The submaps are created with `a` above. Don't move-assign into them:
+        // when the allocator does not propagate on move assignment (e.g.
+        // std::pmr::polymorphic_allocator), the submap would keep its own
+        // allocator and move the elements one by one. Instead, build the new
+        // submap with `a` (it takes over `that`'s memory if the allocators
+        // compare equal) and swap it in (cheap, as both have the same allocator).
         for (size_t i = 0; i < num_tables; ++i) {
-            sets_[i].set_ = { std::move(that.sets_[i]).set_, a };
+            EmbeddedSet tmp(std::move(that.sets_[i].set_), a);
+            sets_[i].set_.swap(tmp);
             move_aux(sets_[i], that.sets_[i]);
         }
     }
@@ -5826,6 +5837,60 @@ template<class K, class V, class Hash, class Eq, class Alloc, size_t N, class Mt
 std::size_t erase_if(gtl::parallel_node_hash_map<K, V, Hash, Eq, Alloc, N, Mtx_>& c, Pred pred) {
     return gtl::priv::erase_if(c, std::move(pred));
 }
+
+#if GTL_HAS_PMR
+// -----------------------------------------------------------------------------
+// Hash containers using std::pmr::polymorphic_allocator, which allocate from a
+// std::pmr::memory_resource, like std::pmr::unordered_map.
+// -----------------------------------------------------------------------------
+namespace pmr {
+
+template<class T, class Hash = gtl::priv::hash_default_hash<T>, class Eq = gtl::priv::hash_default_eq<T>>
+using flat_hash_set = gtl::flat_hash_set<T, Hash, Eq, std::pmr::polymorphic_allocator<T>>;
+
+template<class K, class V, class Hash = gtl::priv::hash_default_hash<K>, class Eq = gtl::priv::hash_default_eq<K>>
+using flat_hash_map = gtl::flat_hash_map<K, V, Hash, Eq, std::pmr::polymorphic_allocator<std::pair<const K, V>>>;
+
+template<class T, class Hash = gtl::priv::hash_default_hash<T>, class Eq = gtl::priv::hash_default_eq<T>>
+using node_hash_set = gtl::node_hash_set<T, Hash, Eq, std::pmr::polymorphic_allocator<T>>;
+
+template<class K, class V, class Hash = gtl::priv::hash_default_hash<K>, class Eq = gtl::priv::hash_default_eq<K>>
+using node_hash_map = gtl::node_hash_map<K, V, Hash, Eq, std::pmr::polymorphic_allocator<std::pair<const K, V>>>;
+
+template<class T,
+         class Hash  = gtl::priv::hash_default_hash<T>,
+         class Eq    = gtl::priv::hash_default_eq<T>,
+         size_t N    = 4,
+         class Mutex = gtl::NullMutex>
+using parallel_flat_hash_set = gtl::parallel_flat_hash_set<T, Hash, Eq, std::pmr::polymorphic_allocator<T>, N, Mutex>;
+
+template<class K,
+         class V,
+         class Hash  = gtl::priv::hash_default_hash<K>,
+         class Eq    = gtl::priv::hash_default_eq<K>,
+         size_t N    = 4,
+         class Mutex = gtl::NullMutex>
+using parallel_flat_hash_map =
+    gtl::parallel_flat_hash_map<K, V, Hash, Eq, std::pmr::polymorphic_allocator<std::pair<const K, V>>, N, Mutex>;
+
+template<class T,
+         class Hash  = gtl::priv::hash_default_hash<T>,
+         class Eq    = gtl::priv::hash_default_eq<T>,
+         size_t N    = 4,
+         class Mutex = gtl::NullMutex>
+using parallel_node_hash_set = gtl::parallel_node_hash_set<T, Hash, Eq, std::pmr::polymorphic_allocator<T>, N, Mutex>;
+
+template<class K,
+         class V,
+         class Hash  = gtl::priv::hash_default_hash<K>,
+         class Eq    = gtl::priv::hash_default_eq<K>,
+         size_t N    = 4,
+         class Mutex = gtl::NullMutex>
+using parallel_node_hash_map =
+    gtl::parallel_node_hash_map<K, V, Hash, Eq, std::pmr::polymorphic_allocator<std::pair<const K, V>>, N, Mutex>;
+
+} // namespace pmr
+#endif // GTL_HAS_PMR
 
 } // gtl
 

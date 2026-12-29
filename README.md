@@ -189,6 +189,22 @@ Click [here](https://github.com/greg7mdp/gtl/blob/main/examples/misc/bit_vector.
 
 When printed, converted to `std::string`, or displayed in the debugger with the [gtl natvis](https://github.com/greg7mdp/gtl/blob/main/gtl/debug_vis/gtl.natvis), bits are displayed right to left, so for example a `gtl::bit_vector` of size 16, with the fist two bits set (index 0 and 1) would be displayed as `0x00000003`.
 
+## Polymorphic allocators (std::pmr)
+
+The hash containers, btree containers and `gtl::vector` support stateful allocators, including `std::pmr::polymorphic_allocator`. For convenience, the `gtl::pmr` namespace provides aliases using it, like `std::pmr` does for the standard containers: `gtl::pmr::flat_hash_map`, `gtl::pmr::node_hash_set`, `gtl::pmr::parallel_flat_hash_map`, `gtl::pmr::btree_map`, `gtl::pmr::vector`, ... (the parallel versions take the `N` and `Mutex` parameters after `Hash` and `Eq`).
+
+```c++
+#include <gtl/phmap.hpp>
+#include <memory_resource>
+#include <string>
+
+std::pmr::monotonic_buffer_resource pool;
+gtl::pmr::flat_hash_map<std::pmr::string, int> m(&pool);
+m.emplace("a fairly long string, which does not fit the small string buffer", 1); // key allocated from pool too
+```
+
+These aliases are defined when the standard library provides `std::pmr` (`GTL_HAS_PMR` is then `1`).
+
 ## memoize
 
 The classes from the `memoize.hpp` header provide a very efficient way to memoize the return values of pure functions, whether in a multi threaded context or a single threaded one. In particular, the `mt_memoize_lru` class internally uses the extended parallel hashmap APIs to minimize locking contention when the cache is used from concurrrent threads.
