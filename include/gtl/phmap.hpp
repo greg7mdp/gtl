@@ -3265,6 +3265,8 @@ protected:
             : set_(p.bucket_cnt, p.hashfn, p.eq, p.alloc) {}
 
         bool operator==(const Inner& o) const {
+            if (this == &o)
+                return true; // would lock the same mutex twice
             typename Lockable::SharedLocks l(const_cast<Inner&>(*this), const_cast<Inner&>(o));
             return set_ == o.set_;
         }
@@ -4189,6 +4191,11 @@ public:
     void swap(parallel_hash_set<N, RefSet, Mtx2_, AuxCont, Policy, Hash, Eq, Alloc>& that) noexcept(
         std::is_nothrow_swappable_v<EmbeddedSet> &&
         (!AllocTraits::propagate_on_container_swap::value || std::is_nothrow_swappable_v<allocator_type>)) {
+        // a self-swap would lock each submap mutex twice. `that` may use a different
+        // mutex type, hence the comparison through `const void*`.
+        if (static_cast<const void*>(this) == static_cast<const void*>(&that))
+            return;
+
         using std::swap;
         using Lockable2 = LockableImpl<Mtx2_>;
 
