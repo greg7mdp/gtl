@@ -100,6 +100,13 @@ public:
 
     result_type operator()(Args... args) {
         key_type key(args...);
+        // A key that is not equal to itself (e.g. one containing NaN) can never
+        // be found by lookup under Eq, so each call would add one more entry to
+        // the cache. Just compute the result without caching it.
+        if constexpr (priv::has_floating_point_v<key_type>) {
+            if (!_cache.key_eq()(key, key))
+                return _f(args...);
+        }
         if constexpr (!std::is_same_v<Mutex, gtl::NullMutex> && !recursive) {
             // because we are using a mutex, we must be in a multithreaded context,
             // so use lazy_emplace_l to take the lock only once.
@@ -219,6 +226,16 @@ public:
 
     result_type operator()(Args... args) {
         key_type    key(args...);
+        // A key that is not equal to itself (e.g. one containing NaN) can never
+        // be found by lookup under Eq, so caching it provides no benefit. Worse,
+        // eviction erases the oldest key through Eq, which fails for such a key
+        // and leaks the map entry (and leaves a dangling list iterator). Just
+        // compute the result without caching it.
+        // Only floating point keys can be NaN, so don't pay for the check otherwise.
+        if constexpr (priv::has_floating_point_v<key_type>) {
+            if (!_cache.key_eq()(key, key))
+                return _f(args...);
+        }
         result_type res;
         _cache.lazy_emplace_l(
             key,

@@ -66,6 +66,23 @@ namespace gtl {
 namespace priv {
 
 // ----------------------------------------------------------------------------
+// true if T is, or contains (as a std::pair or std::tuple element), a floating
+// point type, so that a value of T may not be equal to itself (NaN).
+// ----------------------------------------------------------------------------
+template<class T>
+struct has_floating_point : std::is_floating_point<T> {};
+
+template<class T1, class T2>
+struct has_floating_point<std::pair<T1, T2>>
+    : std::bool_constant<has_floating_point<T1>::value || has_floating_point<T2>::value> {};
+
+template<class... Ts>
+struct has_floating_point<std::tuple<Ts...>> : std::bool_constant<(has_floating_point<Ts>::value || ...)> {};
+
+template<class T>
+inline constexpr bool has_floating_point_v = has_floating_point<std::remove_cv_t<T>>::value;
+
+// ----------------------------------------------------------------------------
 // If Pair is a standard-layout type, OffsetOf<Pair>::kFirst and
 // OffsetOf<Pair>::kSecond are equivalent to offsetof(Pair, first) and
 // offsetof(Pair, second) respectively. Otherwise they are -1.
