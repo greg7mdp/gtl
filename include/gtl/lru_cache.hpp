@@ -86,8 +86,11 @@ public:
         // lookup under Eq, so caching it provides no benefit. Worse, eviction
         // erases the oldest key through Eq, which fails for such a key and
         // leaks the map entry (and leaves a dangling list iterator). Ignore it.
-        if (!_cache.key_eq()(key, key))
-            return;
+        // Only floating point keys can be NaN, so don't pay for the check otherwise.
+        if constexpr (priv::has_floating_point_v<K>) {
+            if (!_cache.key_eq()(key, key))
+                return;
+        }
         _cache.lazy_emplace_l(
             key,
             [&](typename map_type::value_type& v, list_type& l) {

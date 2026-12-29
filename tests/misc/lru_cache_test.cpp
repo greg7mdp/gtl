@@ -293,3 +293,38 @@ TEST(MemoizeLruTest, NaNInMultiArgKeyDoesNotLeakEntries) {
     EXPECT_EQ(1001, calls);
     EXPECT_EQ(1u, memoized.size());
 }
+
+TEST(MemoizeTest, NaNKeyDoesNotGrowCache) {
+    int  calls = 0;
+    auto fn    = [&](double, int) { ++calls; return 7; };
+    gtl::memoize<decltype(fn), 0> memoized(fn);
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (int i = 0; i < 1000; ++i)
+        EXPECT_EQ(7, memoized(nan, i % 3));
+    EXPECT_EQ(1000, calls); // NaN is never cached, so fn runs on every call
+    EXPECT_EQ(0u, memoized.size());
+
+    EXPECT_EQ(7, memoized(1.0, 2));
+    EXPECT_EQ(7, memoized(1.0, 2));
+    EXPECT_EQ(1001, calls);
+    EXPECT_EQ(1u, memoized.size());
+}
+
+TEST(MemoizeTest, MtNaNKeyDoesNotGrowCache) {
+    // non recursive with a mutex: uses the lazy_emplace_l code path
+    int  calls = 0;
+    auto fn    = [&](double) { ++calls; return 7; };
+    gtl::mt_memoize<decltype(fn), false> memoized(fn);
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (int i = 0; i < 1000; ++i)
+        EXPECT_EQ(7, memoized(nan));
+    EXPECT_EQ(1000, calls);
+    EXPECT_EQ(0u, memoized.size());
+
+    EXPECT_EQ(7, memoized(1.0));
+    EXPECT_EQ(7, memoized(1.0));
+    EXPECT_EQ(1001, calls);
+    EXPECT_EQ(1u, memoized.size());
+}
