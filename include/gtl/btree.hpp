@@ -2361,7 +2361,7 @@ btree<P>::btree(const btree& x)
 template<typename P>
 template<typename... Args>
 auto btree<P>::insert_unique(const key_type& key, Args&&... args) -> std::pair<iterator, bool> {
-    if (empty()) {
+    if (root() == EmptyNode()) {
         mutable_root() = rightmost_ = new_leaf_root_node(1);
     }
 
@@ -2423,7 +2423,7 @@ void btree<P>::insert_iterator_unique(InputIterator b, InputIterator e) {
 template<typename P>
 template<typename ValueType>
 auto btree<P>::insert_multi(const key_type& key, ValueType&& v) -> iterator {
-    if (empty()) {
+    if (root() == EmptyNode()) {
         mutable_root() = rightmost_ = new_leaf_root_node(1);
     }
 
@@ -2701,7 +2701,9 @@ auto btree<P>::erase_multi(const K& key) -> size_type {
 
 template<typename P>
 void btree<P>::clear() {
-    if (!empty()) {
+    // The root node may exist even when size_ is 0, if constructing the
+    // first element threw after the root was allocated.
+    if (root() != EmptyNode()) {
         internal_clear(root());
     }
     mutable_root() = EmptyNode();
