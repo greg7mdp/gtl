@@ -219,6 +219,13 @@ public:
 
     result_type operator()(Args... args) {
         key_type    key(args...);
+        // A key that is not equal to itself (e.g. one containing NaN) can never
+        // be found by lookup under Eq, so caching it provides no benefit. Worse,
+        // eviction erases the oldest key through Eq, which fails for such a key
+        // and leaks the map entry (and leaves a dangling list iterator). Just
+        // compute the result without caching it.
+        if (!_cache.key_eq()(key, key))
+            return _f(args...);
         result_type res;
         _cache.lazy_emplace_l(
             key,

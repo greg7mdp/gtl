@@ -82,6 +82,12 @@ public:
 
     template<class Val>
     void insert(const K& key, Val&& value) {
+        // A key that is not equal to itself (e.g. NaN) can never be found by
+        // lookup under Eq, so caching it provides no benefit. Worse, eviction
+        // erases the oldest key through Eq, which fails for such a key and
+        // leaks the map entry (and leaves a dangling list iterator). Ignore it.
+        if (!_cache.key_eq()(key, key))
+            return;
         _cache.lazy_emplace_l(
             key,
             [&](typename map_type::value_type& v, list_type& l) {
