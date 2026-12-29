@@ -45,7 +45,8 @@ namespace gtl {
 // function is cheap.
 //
 // Sharding, per-shard capacity, LRU discipline, key equality (elementwise ==,
-// so -0.0/+0.0 collide and NaN never matches) and locking (exclusive, held
+// so -0.0/+0.0 collide, and a key containing NaN never matches so it is not
+// cached at all) and locking (exclusive, held
 // across the whole lookup, compute included) mirror mt_memoize_lru, so both
 // classes observe the same hits and misses on the same call stream (see
 // tests/misc/memoize_slots_test.cpp).
@@ -107,6 +108,13 @@ public:
 
     result_type operator()(Args... args) {
         const key_type key(args...);
+        // A key that is not equal to itself (e.g. one containing NaN) can never
+        // be found, so don't let it take a slot and evict a useful entry. This
+        // also matches mt_memoize_lru, which does not cache such keys either.
+        if constexpr (priv::has_floating_point_v<key_type>) {
+            if (!(key == key))
+                return _f(args...);
+        }
         const size_t   h = mix_hash(key);
         shard&         sh = _shards[shard_index(h)];
         if (sh.slots.empty())

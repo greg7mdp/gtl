@@ -97,12 +97,8 @@ TEST(MemoizeSlotsTest, SameEvictionSequenceAsMtMemoizeLru) {
 }
 
 // Long random streams: both caches must make the same hit/miss decision at
-// every step and return the same values.
-// When with_nan is set, size equality is NOT expected: mt_memoize_lru evicts
-// by erasing the tail KEY from the map, and a NaN key can never be found
-// (NaN != NaN), so the map entry is never removed -- the map grows without
-// bound (zombie entries) while the list stays bounded. mt_memoize_lru_slots
-// unlinks by slot identity and does not leak; its size() stays at capacity.
+// every step and return the same values, and end up with the same size.
+// Keys containing NaN (with_nan) are never found, so neither cache stores them.
 void CheckStreamEquivalence(uint64_t seed, int pool_size, int stream_len,
                             bool signed_zero, bool with_nan, size_t capacity) {
     std::atomic<long long> ref_computes{0}, slots_computes{0};
@@ -155,9 +151,7 @@ void CheckStreamEquivalence(uint64_t seed, int pool_size, int stream_len,
         ASSERT_EQ(ref_miss, slots_miss) << "seed=" << seed << " step=" << step;
         ASSERT_EQ(v_ref, v_slots) << "seed=" << seed << " step=" << step;
     }
-    if (!with_nan) {
-        EXPECT_EQ(ref.size(), slots.size());
-    }
+    EXPECT_EQ(ref.size(), slots.size());
 }
 
 TEST(MemoizeSlotsTest, EquivalentOnRandomStreams) {
@@ -168,19 +162,26 @@ TEST(MemoizeSlotsTest, EquivalentOnRandomStreams) {
     CheckStreamEquivalence(5, 100, 20000, false, false, 1000);   // non power-of-2 per-shard cap
 }
 
-// NaN keys never compare equal, so every call is a miss. mt_memoize_lru
-// evicts by erasing the tail key from the map, which can never find a NaN
-// key: its map grows without bound (verified manually: size()=1000 with
-// capacity 8). mt_memoize_lru_slots unlinks by slot identity and stays at
-// capacity.
-TEST(MemoizeSlotsTest, NaNKeysStayWithinCapacity) {
-    const double nan = std::numeric_limits<double>::quiet_NaN();
-    auto fn = [](double v) { return v; };
+// NaN keys never compare equal, so they could never be hit: they are not
+// cached, and don't evict the entries which are.
+TEST(MemoizeSlotsTest, NaNKeysAreNotCached) {
+    const double nan   = std::numeric_limits<double>::quiet_NaN();
+    int          calls = 0;
+    auto         fn    = [&](double v) { ++calls; return v; };
     gtl::mt_memoize_lru_slots<decltype(fn), 0> cache(fn, 8);
+
+    for (int i = 0; i < 8; ++i)
+        cache(static_cast<double>(i));
+    EXPECT_EQ(8u, cache.size());
 
     for (int i = 0; i < 1000; ++i)
         cache(nan);
+    EXPECT_EQ(1008, calls); // fn runs on every NaN call
     EXPECT_EQ(8u, cache.size());
+
+    for (int i = 0; i < 8; ++i)
+        EXPECT_TRUE(cache.contains(static_cast<double>(i)).has_value());
+    EXPECT_EQ(1008, calls);
 }
 
 TEST(MemoizeSlotsTest, ContainsSizeClear) {
