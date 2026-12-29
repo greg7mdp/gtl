@@ -22,6 +22,7 @@
 #include "phmap.hpp"
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sstream>
 
 namespace gtl {
@@ -42,6 +43,24 @@ struct IsTriviallyCopyable<std::pair<T1, T2>> {
 };
 }
 
+class BinaryInputArchive;
+class BinaryOutputArchive;
+
+// ------------------------------------------------------------------------
+// phmap_dump/phmap_load learn about an I/O failure of gtl's own archives
+// through this hook. Any other archive type (cereal's, or a user's own)
+// matches the default below and is assumed to succeed, exactly as before, so
+// its return value is never taken into account. A custom archive can opt in
+// by providing its own overload, which is found through ADL.
+// ------------------------------------------------------------------------
+template<class Archive>
+inline bool phmap_archive_ok(const Archive&) {
+    return true;
+}
+
+inline bool phmap_archive_ok(const BinaryOutputArchive& ar);
+inline bool phmap_archive_ok(const BinaryInputArchive& ar);
+
 namespace priv {
 
 #if !defined(GTL_NON_DETERMINISTIC) && !defined(GTL_DISABLE_DUMP)
@@ -57,16 +76,20 @@ template<typename OutputArchive>
 bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_dump(OutputArchive& ar) const {
     static_assert(type_traits_internal::IsTriviallyCopyable<value_type>::value,
                   "value_type should be trivially copyable");
+    static_assert(std::is_same<typename Policy::is_flat, std::true_type>::value,
+                  "dump/load is only supported for flat containers");
 
     ar.saveBinary(&s_version, sizeof(size_t));
     ar.saveBinary(&size_, sizeof(size_t));
     ar.saveBinary(&capacity_, sizeof(size_t));
+    if (!phmap_archive_ok(ar))
+        return false;
     if (size_ == 0)
         return true;
     ar.saveBinary(&growth_left(), sizeof(size_t));
     ar.saveBinary(ctrl_, sizeof(ctrl_t) * (capacity_ + Group::kWidth + 1));
     ar.saveBinary(slots_, sizeof(slot_type) * capacity_);
-    return true;
+    return phmap_archive_ok(ar);
 }
 
 template<class Policy, class Hash, class Eq, class Alloc>
@@ -74,24 +97,50 @@ template<typename InputArchive>
 bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
     static_assert(type_traits_internal::IsTriviallyCopyable<value_type>::value,
                   "value_type should be trivially copyable");
+    static_assert(std::is_same<typename Policy::is_flat, std::true_type>::value,
+                  "dump/load is only supported for flat containers");
     raw_hash_set<Policy, Hash, Eq, Alloc>().swap(*this); // clear any existing content
-    size_t version = 0;
+
+    // a short read leaves ctrl_/slots_ holding bytes the archive never provided,
+    // so mark every slot empty and release the storage instead of keeping a
+    // table built on them. Only reached once initialize_slots() has run.
+    auto truncated = [this]() {
+        reset_ctrl(capacity_);
+        destroy_slots();
+        return false;
+    };
+
+    // Read the header into locals, and only store them in size_/capacity_ once the
+    // storage they describe exists. So neither a short read nor a throwing
+    // initialize_slots() (capacity too large, or std::bad_alloc) can leave
+    // size_/capacity_ describing storage this table does not have.
+    size_t version = 0, sz = 0, cap = 0;
     ar.loadBinary(&version, sizeof(size_t));
     if (version <= s_version_base) {
         // we didn't store the version, version actually contains the size
         // we didn't store growth_left either
-        size_   = version;
+        sz      = version;
         version = 0;
     } else {
-        ar.loadBinary(&size_, sizeof(size_t));
+        ar.loadBinary(&sz, sizeof(size_t));
         version -= s_version_base;
     }
-    ar.loadBinary(&capacity_, sizeof(size_t));
+    ar.loadBinary(&cap, sizeof(size_t));
+    if (!phmap_archive_ok(ar))
+        return false;
 
-    if (capacity_) {
-        // allocate memory for ctrl_ and slots_
-        initialize_slots(capacity_);
+    // reject a header that no table could have produced (e.g. a size without
+    // storage), as the ctrl_/slots_ reads below are sized from these fields.
+    if ((cap && !IsValidCapacity(cap)) || sz > (cap ? CapacityToGrowth(cap) : 0))
+        return false;
+
+    if (cap) {
+        // allocate memory for ctrl_ and slots_. growth_left() is set from the
+        // archive, or recomputed by drop_deletes_without_resize(), below.
+        initialize_slots(cap);
     }
+    size_     = sz;
+    capacity_ = cap;
     if (size_ == 0)
         return true;
     if (version > 0) {
@@ -100,6 +149,8 @@ bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
     }
     ar.loadBinary(ctrl_, sizeof(ctrl_t) * (capacity_ + Group::kWidth + 1));
     ar.loadBinary(slots_, sizeof(slot_type) * capacity_);
+    if (!phmap_archive_ok(ar))
+        return truncated();
     if (version == 0) {
         drop_deletes_without_resize(); // because we didn't load `&growth_left()`
     }
@@ -122,9 +173,13 @@ template<typename OutputArchive>
 bool parallel_hash_set<N, RefSet, Mtx_, AuxCont, Policy, Hash, Eq, Alloc>::phmap_dump(OutputArchive& ar) const {
     static_assert(type_traits_internal::IsTriviallyCopyable<value_type>::value,
                   "value_type should be trivially copyable");
+    static_assert(std::is_same<typename Policy::is_flat, std::true_type>::value,
+                  "dump/load is only supported for flat containers");
 
     size_t submap_count = subcnt();
     ar.saveBinary(&submap_count, sizeof(size_t));
+    if (!phmap_archive_ok(ar))
+        return false;
     for (size_t i = 0; i < sets_.size(); ++i) {
         auto&                         inner = sets_[i];
         typename Lockable::UniqueLock m(const_cast<Inner&>(inner));
@@ -149,9 +204,13 @@ template<typename InputArchive>
 bool parallel_hash_set<N, RefSet, Mtx_, AuxCont, Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
     static_assert(type_traits_internal::IsTriviallyCopyable<value_type>::value,
                   "value_type should be trivially copyable");
+    static_assert(std::is_same<typename Policy::is_flat, std::true_type>::value,
+                  "dump/load is only supported for flat containers");
 
     size_t submap_count = 0;
     ar.loadBinary(&submap_count, sizeof(size_t));
+    if (!phmap_archive_ok(ar))
+        return false;
     if (submap_count != subcnt()) {
         std::cerr << "submap count(" << submap_count << ") != N(" << N << ")" << std::endl;
         return false;
@@ -174,30 +233,35 @@ bool parallel_hash_set<N, RefSet, Mtx_, AuxCont, Policy, Hash, Eq, Alloc>::phmap
 
 // ------------------------------------------------------------------------
 // BinaryArchive
-//       File is closed when archive object is destroyed
+//       Write to / read from either a file (closed when the archive object is
+//       destroyed) or a caller-provided stream.
 // ------------------------------------------------------------------------
 
 // ------------------------------------------------------------------------
 // ------------------------------------------------------------------------
 class BinaryOutputArchive {
 public:
-    BinaryOutputArchive(const char* file_path) {
-        ofs_.open(file_path, std::ofstream::out | std::ofstream::trunc | std::ofstream::binary);
-    }
+    BinaryOutputArchive(const char* file_path)
+        : ofs_(std::make_unique<std::ofstream>(file_path,
+                                               std::ofstream::out | std::ofstream::trunc | std::ofstream::binary))
+        , os_(ofs_.get()) {}
+
+    BinaryOutputArchive(std::ostream& os)
+        : os_(&os) {}
 
     ~BinaryOutputArchive() = default;
     BinaryOutputArchive(const BinaryOutputArchive&) = delete;
     BinaryOutputArchive& operator=(const BinaryOutputArchive&) = delete;
 
     bool saveBinary(const void* p, size_t sz) {
-        ofs_.write(reinterpret_cast<const char*>(p), static_cast<std::streamsize>(sz));
-        return true;
+        os_->write(reinterpret_cast<const char*>(p), static_cast<std::streamsize>(sz));
+        return ok();
     }
 
     template<typename V>
     typename std::enable_if<type_traits_internal::IsTriviallyCopyable<V>::value, bool>::type saveBinary(const V& v) {
-        ofs_.write(reinterpret_cast<const char*>(&v), sizeof(V));
-        return true;
+        os_->write(reinterpret_cast<const char*>(&v), sizeof(V));
+        return ok();
     }
 
     template<typename Map>
@@ -205,27 +269,35 @@ public:
         return v.phmap_dump(*this);
     }
 
+    bool ok() const { return !os_->fail(); }
+
 private:
-    std::ofstream ofs_;
+    std::unique_ptr<std::ofstream> ofs_; // set only when we opened the file ourselves
+    std::ostream*                  os_;
 };
 
 class BinaryInputArchive {
 public:
-    BinaryInputArchive(const char* file_path) { ifs_.open(file_path, std::ofstream::in | std::ofstream::binary); }
+    BinaryInputArchive(const char* file_path)
+        : ifs_(std::make_unique<std::ifstream>(file_path, std::ifstream::in | std::ifstream::binary))
+        , is_(ifs_.get()) {}
+
+    BinaryInputArchive(std::istream& is)
+        : is_(&is) {}
 
     ~BinaryInputArchive() = default;
     BinaryInputArchive(const BinaryInputArchive&) = delete;
     BinaryInputArchive& operator=(const BinaryInputArchive&) = delete;
 
     bool loadBinary(void* p, size_t sz) {
-        ifs_.read(reinterpret_cast<char*>(p), static_cast<std::streamsize>(sz));
-        return true;
+        is_->read(reinterpret_cast<char*>(p), static_cast<std::streamsize>(sz));
+        return ok();
     }
 
     template<typename V>
     typename std::enable_if<type_traits_internal::IsTriviallyCopyable<V>::value, bool>::type loadBinary(V* v) {
-        ifs_.read(reinterpret_cast<char*>(v), sizeof(V));
-        return true;
+        is_->read(reinterpret_cast<char*>(v), sizeof(V));
+        return ok();
     }
 
     template<typename Map>
@@ -233,9 +305,19 @@ public:
         return v->phmap_load(*this);
     }
 
+    bool ok() const { return !is_->fail(); }
+
 private:
-    std::ifstream ifs_;
+    std::unique_ptr<std::ifstream> ifs_; // set only when we opened the file ourselves
+    std::istream*                  is_;
 };
+
+inline bool phmap_archive_ok(const BinaryOutputArchive& ar) {
+    return ar.ok();
+}
+inline bool phmap_archive_ok(const BinaryInputArchive& ar) {
+    return ar.ok();
+}
 
 } // namespace gtl
 

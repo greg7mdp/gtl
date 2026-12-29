@@ -1,3 +1,10 @@
+#include <cstddef>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <sstream>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -62,6 +69,142 @@ TEST(DumpLoad, ParallelFlatHashMap_uint64_uint32) {
         gtl::BinaryInputArchive ar_in("./dump.data");
         EXPECT_TRUE(mp2.phmap_load(ar_in));
     }
+    EXPECT_TRUE(mp1 == mp2);
+}
+
+TEST(DumpLoad, MalformedArchiveIsRejected) {
+    auto load = [](size_t size, size_t capacity) {
+        std::string buf;
+        auto        put = [&](size_t v) { buf.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+        put(s_version);
+        put(size);
+        put(capacity);
+        // growth_left is only read once the header has been accepted
+        bool header_ok = IsValidCapacity(capacity) && size <= CapacityToGrowth(capacity);
+        put(header_ok ? CapacityToGrowth(capacity) - size : 0);
+        std::string ctrl(capacity + Group::kWidth + 1, static_cast<char>(kEmpty));
+        ctrl[0]        = 0x01; // one full slot
+        ctrl[capacity] = static_cast<char>(kSentinel);
+        buf += ctrl;
+        buf.append(sizeof(uint32_t) * capacity, '\0');
+
+        std::stringstream            ss(buf);
+        gtl::BinaryInputArchive      ar_in(ss);
+        gtl::flat_hash_set<uint32_t> st;
+        bool                         ok = st.phmap_load(ar_in);
+        EXPECT_EQ(st.size(), ok ? size : 0u);
+        return ok;
+    };
+
+    EXPECT_TRUE(load(1, 7));
+    EXPECT_FALSE(load(1, 0)); // size without storage
+    EXPECT_FALSE(load(1, 6)); // capacity not 2^n - 1
+    EXPECT_FALSE(load(8, 7)); // size above max load
+}
+
+TEST(DumpLoad, HugeCapacityIsRejected) {
+    // capacity = SIZE_MAX passes the header checks, but makes initialize_slots()
+    // throw std::length_error. phmap_load() must not have stored the header in the
+    // table at that point, so the table stays empty, usable and destructible.
+    std::string buf;
+    auto        put = [&](size_t v) { buf.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+    put(s_version);
+    put(0);                                  // size
+    put(std::numeric_limits<size_t>::max()); // capacity
+
+    std::stringstream            ss(buf);
+    gtl::BinaryInputArchive      ar_in(ss);
+    gtl::flat_hash_set<uint32_t> st;
+
+    EXPECT_THROW(st.phmap_load(ar_in), std::length_error);
+    EXPECT_TRUE(st.empty());
+    EXPECT_EQ(st.size(), 0u);
+    st.insert(42);
+    EXPECT_EQ(st.size(), 1u);
+    EXPECT_EQ(st.count(42), 1u);
+}
+
+TEST(DumpLoad, TruncatedArchiveIsRejected) {
+    gtl::flat_hash_map<uint64_t, uint64_t> mp1;
+    for (uint64_t i = 0; i < 100; ++i)
+        mp1[i] = i * 1000 + 7;
+
+    std::stringstream out;
+    {
+        gtl::BinaryOutputArchive ar_out(out);
+        EXPECT_TRUE(mp1.phmap_dump(ar_out));
+    }
+    const std::string full = out.str();
+
+    // every prefix of a valid archive is short, and must be reported as such
+    for (size_t len : { size_t(0), size_t(8), 3 * sizeof(size_t), 4 * sizeof(size_t), full.size() / 2,
+                        full.size() - 1 }) {
+        std::stringstream                      in(full.substr(0, len));
+        gtl::BinaryInputArchive                ar_in(in);
+        gtl::flat_hash_map<uint64_t, uint64_t> mp2;
+        EXPECT_FALSE(mp2.phmap_load(ar_in)) << "prefix of " << len << " bytes";
+        EXPECT_EQ(mp2.size(), 0u);
+        EXPECT_EQ(std::distance(mp2.begin(), mp2.end()), 0);
+    }
+
+    std::stringstream                      in(full);
+    gtl::BinaryInputArchive                ar_in(in);
+    gtl::flat_hash_map<uint64_t, uint64_t> mp3;
+    EXPECT_TRUE(mp3.phmap_load(ar_in));
+    EXPECT_TRUE(mp1 == mp3);
+}
+
+TEST(DumpLoad, TruncatedParallelArchiveIsRejected) {
+    gtl::parallel_flat_hash_map<uint64_t, uint32_t> mp1;
+    for (uint64_t i = 0; i < 100; ++i)
+        mp1[i] = static_cast<uint32_t>(i);
+
+    std::stringstream out;
+    {
+        gtl::BinaryOutputArchive ar_out(out);
+        EXPECT_TRUE(mp1.phmap_dump(ar_out));
+    }
+    const std::string full = out.str();
+
+    std::stringstream                               in(full.substr(0, full.size() / 2));
+    gtl::BinaryInputArchive                         ar_in(in);
+    gtl::parallel_flat_hash_map<uint64_t, uint32_t> mp2;
+    EXPECT_FALSE(mp2.phmap_load(ar_in));
+}
+
+TEST(DumpLoad, DumpToUnwritableStreamFails) {
+    gtl::flat_hash_set<uint32_t> st = { 1991, 1202 };
+    gtl::BinaryOutputArchive     ar_out("./no_such_directory/dump.data");
+    EXPECT_FALSE(st.phmap_dump(ar_out));
+}
+
+// an archive shaped like cereal's, whose saveBinary/loadBinary return void
+class VoidReturningArchive {
+public:
+    explicit VoidReturningArchive(std::stringstream& ss)
+        : ss_(ss) {}
+
+    void saveBinary(const void* p, size_t sz) { ss_.write(reinterpret_cast<const char*>(p), (std::streamsize)sz); }
+
+    void loadBinary(void* p, size_t sz) { ss_.read(reinterpret_cast<char*>(p), (std::streamsize)sz); }
+
+private:
+    std::stringstream& ss_;
+};
+
+// an archive which does not report success still compiles, and phmap_dump /
+// phmap_load behave as they always did with it
+TEST(DumpLoad, ArchiveWithoutReturnValues) {
+    gtl::flat_hash_map<uint64_t, uint64_t> mp1;
+    for (uint64_t i = 0; i < 100; ++i)
+        mp1[i] = i * 1000 + 7;
+
+    std::stringstream    ss;
+    VoidReturningArchive ar(ss);
+    EXPECT_TRUE(mp1.phmap_dump(ar));
+
+    gtl::flat_hash_map<uint64_t, uint64_t> mp2;
+    EXPECT_TRUE(mp2.phmap_load(ar));
     EXPECT_TRUE(mp1 == mp2);
 }
 
