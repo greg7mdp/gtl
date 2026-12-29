@@ -2345,12 +2345,12 @@ TEST(Btree, EraseIf) {
     // Test that erase_if works with all the container types and supports lambdas.
     {
         gtl::btree_set<int> s = { 1, 3, 5, 6, 100 };
-        erase_if(s, [](int k) { return k > 3; });
+        EXPECT_EQ(erase_if(s, [](int k) { return k > 3; }), 3u);
         EXPECT_THAT(s, ElementsAre(1, 3));
     }
     {
         gtl::btree_multiset<int> s = { 1, 3, 3, 5, 6, 6, 100 };
-        erase_if(s, [](int k) { return k <= 3; });
+        EXPECT_EQ(erase_if(s, [](int k) { return k <= 3; }), 3u);
         EXPECT_THAT(s, ElementsAre(5, 6, 6, 100));
     }
     {
@@ -2360,7 +2360,7 @@ TEST(Btree, EraseIf) {
             { 6,   6  },
             { 100, 100}
         };
-        erase_if(m, [](std::pair<const int, int> kv) { return kv.first > 3; });
+        EXPECT_EQ(erase_if(m, [](std::pair<const int, int> kv) { return kv.first > 3; }), 2u);
         EXPECT_THAT(m, ElementsAre(Pair(1, 1), Pair(3, 3)));
     }
     {
@@ -2372,7 +2372,7 @@ TEST(Btree, EraseIf) {
             { 6,   7},
             { 100, 6}
         };
-        erase_if(m, [](std::pair<const int, int> kv) { return kv.second == 6; });
+        EXPECT_EQ(erase_if(m, [](std::pair<const int, int> kv) { return kv.second == 6; }), 3u);
         EXPECT_THAT(m, ElementsAre(Pair(1, 1), Pair(3, 3), Pair(6, 7)));
     }
     // Test that erasing all elements from a large set works and test support for
@@ -2381,13 +2381,13 @@ TEST(Btree, EraseIf) {
         gtl::btree_set<int> s;
         for (int i = 0; i < 1000; ++i)
             s.insert(2 * i);
-        erase_if(s, IsEven);
+        EXPECT_EQ(erase_if(s, IsEven), 1000u);
         EXPECT_THAT(s, IsEmpty());
     }
     // Test that erase_if supports other format of function pointers.
     {
         gtl::btree_set<int> s = { 1, 3, 5, 6, 100 };
-        erase_if(s, &IsEven);
+        EXPECT_EQ(erase_if(s, &IsEven), 2u);
         EXPECT_THAT(s, ElementsAre(1, 3, 5));
     }
 }

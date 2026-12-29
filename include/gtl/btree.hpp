@@ -3726,7 +3726,8 @@ void swap(btree_set<K, C, A>& x, btree_set<K, C, A>& y) {
 // Erases all elements that satisfy the predicate pred from the container.
 // ----------------------------------------------------------------------
 template<typename K, typename C, typename A, typename Pred>
-void erase_if(btree_set<K, C, A>& set, Pred pred) {
+std::size_t erase_if(btree_set<K, C, A>& set, Pred pred) {
+    const auto old_size = set.size();
     for (auto it = set.begin(); it != set.end();) {
         if (pred(*it)) {
             it = set.erase(it);
@@ -3734,6 +3735,7 @@ void erase_if(btree_set<K, C, A>& set, Pred pred) {
             ++it;
         }
     }
+    return old_size - set.size();
 }
 
 // ----------------------------------------------------------------------
@@ -3784,7 +3786,8 @@ void swap(btree_multiset<K, C, A>& x, btree_multiset<K, C, A>& y) {
 // Erases all elements that satisfy the predicate pred from the container.
 // ----------------------------------------------------------------------
 template<typename K, typename C, typename A, typename Pred>
-void erase_if(btree_multiset<K, C, A>& set, Pred pred) {
+std::size_t erase_if(btree_multiset<K, C, A>& set, Pred pred) {
+    const auto old_size = set.size();
     for (auto it = set.begin(); it != set.end();) {
         if (pred(*it)) {
             it = set.erase(it);
@@ -3792,6 +3795,7 @@ void erase_if(btree_multiset<K, C, A>& set, Pred pred) {
             ++it;
         }
     }
+    return old_size - set.size();
 }
 
 // ----------------------------------------------------------------------
@@ -3844,7 +3848,8 @@ void swap(btree_map<K, V, C, A>& x, btree_map<K, V, C, A>& y) {
 
 // ----------------------------------------------------------------------
 template<typename K, typename V, typename C, typename A, typename Pred>
-void erase_if(btree_map<K, V, C, A>& map, Pred pred) {
+std::size_t erase_if(btree_map<K, V, C, A>& map, Pred pred) {
+    const auto old_size = map.size();
     for (auto it = map.begin(); it != map.end();) {
         if (pred(*it)) {
             it = map.erase(it);
@@ -3852,6 +3857,7 @@ void erase_if(btree_map<K, V, C, A>& map, Pred pred) {
             ++it;
         }
     }
+    return old_size - map.size();
 }
 
 // ----------------------------------------------------------------------
@@ -3902,7 +3908,8 @@ void swap(btree_multimap<K, V, C, A>& x, btree_multimap<K, V, C, A>& y) {
 // Erases all elements that satisfy the predicate pred from the container.
 // ----------------------------------------------------------------------
 template<typename K, typename V, typename C, typename A, typename Pred>
-void erase_if(btree_multimap<K, V, C, A>& map, Pred pred) {
+std::size_t erase_if(btree_multimap<K, V, C, A>& map, Pred pred) {
+    const auto old_size = map.size();
     for (auto it = map.begin(); it != map.end();) {
         if (pred(*it)) {
             it = map.erase(it);
@@ -3910,6 +3917,7 @@ void erase_if(btree_multimap<K, V, C, A>& map, Pred pred) {
             ++it;
         }
     }
+    return old_size - map.size();
 }
 
 } // namespace btree
