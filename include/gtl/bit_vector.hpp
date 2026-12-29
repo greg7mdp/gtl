@@ -572,8 +572,13 @@ public:
     _view& operator=(uint64_t val) {
         // only works for view width <= 64 bits
         assert(size() <= stride);
-        _bv.storage().template visit<vt::none>(
-            _first, _last, [val](uint64_t, int shl) { return shl >= 0 ? val << shl : val >> shl; });
+        const size_t shift = mod(_first);
+        bool         low   = true; // true for the first slot; the view may continue into a second one
+        _bv.storage().template visit<vt::none>(_first, _last, [&](uint64_t, int) {
+            const uint64_t res = low ? val << shift : val >> (stride - shift);
+            low                = false;
+            return res;
+        });
         return *this;
     }
 

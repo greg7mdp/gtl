@@ -386,6 +386,28 @@ TEST(BitVectorTest, view_assignment_overlapping_backward) {
         EXPECT_EQ(v[i], ref[i]) << "bit " << i;
 }
 
+// Assign an integer to views which may cross a word boundary
+TEST(BitVectorTest, view_assignment_from_uint64) {
+    const uint64_t val = 0xfedcba9876543210ull;
+    for (size_t first = 0; first < 128; ++first) {
+        for (size_t len = 0; len <= 64; ++len) {
+            gtl::bit_vector v(192, true);
+            v.view(first, first + len) = val;
+            for (size_t i = 0; i < v.size(); ++i) {
+                bool expected = i < first || i >= first + len || ((val >> (i - first)) & 1);
+                ASSERT_EQ(v[i], expected) << "first " << first << ", len " << len << ", bit " << i;
+            }
+        }
+    }
+
+    gtl::bit_vector v(192);
+    v.view(4, 132) = { val, ~val };
+    for (size_t i = 0; i < 64; ++i) {
+        EXPECT_EQ(v[4 + i], bool((val >> i) & 1)) << "bit " << i;
+        EXPECT_EQ(v[68 + i], !((val >> i) & 1)) << "bit " << i;
+    }
+}
+
 // Test word-aligned positions explicitly
 TEST(BitVectorTest, view_assignment_word_aligned) {
     for (size_t sz : {256, 512}) {
