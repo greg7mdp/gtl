@@ -199,8 +199,9 @@ The classes from the `memoize.hpp` header provide a very efficient way to memoiz
 * `gtl::memoize_lru`: a bounded memoization cache for single-threaded use.
 * `gtl::mt_memoize`:
 * `gtl::mt_memoize_lru`: the bounded variant for concurrent use.
+* `gtl::memoize_lru_slots` and `gtl::mt_memoize_lru_slots` (from `memoize_slots.hpp`): same behavior as the two `_lru` classes above, but entries are stored in preallocated slots, which makes cache misses cheaper. The capacity is fixed at construction.
 
-Both bounded variants divide `max_size` by the number of submaps (`2^N`, rounding down). A cache hit makes the key most recently used in its submap. Inserting a new key into a full submap evicts that submap's least recently used key. With `N = 0` and `max_size = 3`, the cache holds three entries and first evicts on the fourth distinct key.
+All the bounded variants divide `max_size` by the number of submaps (`2^N`, rounding down). A cache hit makes the key most recently used in its submap. Inserting a new key into a full submap evicts that submap's least recently used key. With `N = 0` and `max_size = 3`, the cache holds three entries and first evicts on the fourth distinct key.
 
 ## intrusive
 

@@ -62,6 +62,7 @@ set(GTL_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/include/${GTL_DIR}/phmap.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/include/${GTL_DIR}/lru_cache.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/include/${GTL_DIR}/meminfo.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/include/${GTL_DIR}/memoize.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/include/${GTL_DIR}/memoize_slots.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/include/${GTL_DIR}/bit_vector.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/include/${GTL_DIR}/phmap_dump.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/include/${GTL_DIR}/phmap_fwd_decl.hpp
@@ -185,6 +186,7 @@ if (GTL_BUILD_TESTS)
     ## --------------- misc -----------------------------------------------
     gtl_cc_test(NAME intrusive SRCS "tests/misc/intrusive_test.cpp" DEPS ${GTL_GTEST_LIBS})
     gtl_cc_test(NAME lru_cache SRCS "tests/misc/lru_cache_test.cpp" DEPS ${GTL_GTEST_LIBS})
+    gtl_cc_test(NAME memoize_slots SRCS "tests/misc/memoize_slots_test.cpp" DEPS ${GTL_GTEST_LIBS})
     gtl_cc_test(NAME bit_vector SRCS "tests/misc/bitvector_test.cpp" "tests/misc/bitvector_test2.cpp" DEPS ${GTL_GTEST_LIBS})
     gtl_cc_test(NAME vector SRCS "tests/misc/vector_test.cpp" DEPS ${GTL_GTEST_LIBS})
     gtl_cc_test(NAME vec_utils SRCS "tests/misc/vec_utils_test.cpp" DEPS ${GTL_GTEST_LIBS})
@@ -243,6 +245,7 @@ endif()
     gtl_cc_app(ex_memoize_primes SRCS examples/memoize/memoize_primes.cpp)
     gtl_cc_app(ex_mt_memoize SRCS examples/memoize/mt_memoize.cpp LIBS Threads::Threads)
     gtl_cc_app(ex_mt_memoize_lru SRCS examples/memoize/mt_memoize_lru.cpp LIBS Threads::Threads)
+    gtl_cc_app(ex_mt_memoize_lru_slots_bench SRCS examples/memoize/mt_memoize_lru_slots_bench.cpp LIBS Threads::Threads)
 
     find_package(Boost 1.70.0 QUIET)
     if (Boost_FOUND)
