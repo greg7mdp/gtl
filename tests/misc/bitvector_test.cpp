@@ -500,6 +500,38 @@ TEST(BitVectorTest, binary_predicates_on_full_bit_vector) {
     }
 }
 
+// contains() accepts a smaller argument, which is compared with our first bits
+TEST(BitVectorTest, contains_smaller) {
+    for (size_t sz : { 1, 64, 65, 128, 200 }) {
+        for (size_t first : { 0, 1, 63, 64, 70 }) {
+            for (size_t osz = 0; osz <= sz; ++osz) {
+                for (size_t ofirst : { 0, 5, 64 }) {
+                    // the bits of `o` outside of the view are all set, and should be ignored
+                    gtl::bit_vector v(first + sz), o(ofirst + osz + 64, true);
+                    auto            view  = v.view(first);
+                    auto            oview = o.view(ofirst, ofirst + osz);
+                    for (size_t i = 0; i < osz; ++i) {
+                        oview.set(i, i % 3 == 0);
+                        view.set(i, i % 3 == 0);
+                    }
+                    EXPECT_TRUE(view.contains(oview));
+                    if (osz) {
+                        view.reset((osz - 1) / 3 * 3); // last bit set in `oview`
+                        EXPECT_FALSE(view.contains(oview));
+                    }
+                }
+            }
+        }
+    }
+
+    gtl::bit_vector v(128), o(64);
+    v.set(3);
+    o.set(3);
+    EXPECT_TRUE(v.contains(o));
+    o.set(63);
+    EXPECT_FALSE(v.contains(o));
+}
+
 TEST(BitVectorTest, count) {
     auto count_naive = [](const gtl::bit_vector& v, size_t first = 0, size_t last = gtl::bit_vector::npos) {
         size_t n = 0;
