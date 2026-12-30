@@ -301,6 +301,30 @@ TEST(PmrVectorTest, Basic) {
     }
 }
 
+TEST(PmrVectorTest, EmplaceInMiddle) {
+    using V = gtl::pmr::vector<str>;
+    counting_resource r1, r2;
+    {
+        V v(&r1);
+        v.reserve(8);
+        for (int i = 0; i < 3; ++i)
+            v.emplace_back(make_str(i));
+
+        // the new element is only allocated from the resource of the vector
+        const std::string s(40, 'z');
+        auto              prev = std::pmr::set_default_resource(&r2);
+        v.emplace(v.begin(), s.c_str());
+        std::pmr::set_default_resource(prev);
+        EXPECT_EQ(r2.total, 0u);
+
+        v.emplace(v.begin(), v.back());
+        ASSERT_EQ(v.size(), 5u);
+        EXPECT_EQ(v[0], make_str(2));
+        EXPECT_EQ(v[1], s.c_str());
+        EXPECT_EQ(v[4], make_str(2));
+    }
+}
+
 } // namespace
 
 #endif // GTL_HAS_PMR
