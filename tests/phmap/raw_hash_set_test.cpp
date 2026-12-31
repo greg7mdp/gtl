@@ -1900,7 +1900,15 @@ TEST(TableDeathTest, EraseOfEndAsserts) {
     IntTable t;
     // Extra simple "regexp" as regexp support is highly varied across platforms.
     constexpr char kDeathMsg[] = "it != end";
+#if defined(__clang__)
+    // googletest's death test macro contains a switch without a default label
+    #pragma clang diagnostic push
+    #pragma clang diagnostic ignored "-Wswitch-default"
+#endif
     EXPECT_DEATH_IF_SUPPORTED(t.erase(t.end()), kDeathMsg);
+#if defined(__clang__)
+    #pragma clang diagnostic pop
+#endif
 }
 
 #ifdef ADDRESS_SANITIZER
