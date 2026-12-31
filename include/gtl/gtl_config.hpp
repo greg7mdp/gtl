@@ -225,6 +225,21 @@ constexpr bool kIsArchWasm = false;
     #define GTL_HAVE_EXCEPTIONS 1
 #endif
 
+#ifdef GTL_HAVE_EXCEPTIONS
+    #define GTL_INTERNAL_TRY try
+    #define GTL_INTERNAL_CATCH_ANY catch (...)
+    #define GTL_INTERNAL_RETHROW \
+        do {                     \
+            throw;               \
+        } while (false)
+#else
+    #define GTL_INTERNAL_TRY if constexpr (true)
+    #define GTL_INTERNAL_CATCH_ANY else if constexpr (false)
+    #define GTL_INTERNAL_RETHROW \
+        do {                     \
+        } while (false)
+#endif
+
 // ---------------------------------------------------------------------------
 // Checks whether wchar_t is treated as a native type
 // (MSVC: /Zc:wchar_t- treats wchar_t as unsigned short)
