@@ -151,7 +151,7 @@ private:
         // allocation
         // note that 'allocate' and 'deallocate' are inherited from Allocator
         T* D_allocate(size_type n) {
-            if constexpr (usingStdAllocator) {
+            if constexpr (usingMalloc) {
                 return static_cast<T*>(checkedMalloc(n * sizeof(T)));
             } else {
                 return std::allocator_traits<Allocator>::allocate(*this, n);
@@ -159,7 +159,7 @@ private:
         }
 
         void D_deallocate(T* p, size_type n) noexcept {
-            if constexpr (usingStdAllocator) {
+            if constexpr (usingMalloc) {
                 free(p);
             } else {
                 std::allocator_traits<Allocator>::deallocate(*this, p, n);
@@ -258,7 +258,7 @@ public:
             if (!p) {
                 return;
             }
-            if constexpr (vector::usingStdAllocator) {
+            if constexpr (vector::usingMalloc) {
                 free(p);
             } else {
                 std::allocator_traits<Allocator>::deallocate(alloc, p, cap);
@@ -266,6 +266,31 @@ public:
         }
     };
     typedef std::unique_ptr<T, detached_storage_deleter> detached_storage_ptr;
+
+    // Allocates uninitialized storage for `n` elements, the same way the vector
+    // allocates its own buffer, so that it can be handed to the vector with
+    // `vector(detached_storage_ptr, size)`.
+    static detached_storage_ptr allocate_detached_storage(size_type n, const allocator_type& a = allocator_type()) {
+        detached_storage_deleter d(a, n);
+        if (n == 0) {
+            d.cap = 0;
+            return detached_storage_ptr(nullptr, d);
+        }
+        T* p;
+        if constexpr (usingMalloc) {
+            p = static_cast<T*>(checkedMalloc(n * sizeof(T)));
+        } else {
+            p = std::allocator_traits<Allocator>::allocate(d.alloc, n);
+        }
+        return detached_storage_ptr(p, d);
+    }
+
+    // With std::allocator, the buffer is allocated with malloc() only when
+    // jemalloc is used, so that xallocx() can grow or shrink it in place.
+    // Otherwise it goes through std::allocator like any other allocator, which
+    // also honors over-aligned types and lets a buffer allocated elsewhere with
+    // std::allocator (see raw_hash_set::extract()) be adopted by the vector.
+    static constexpr bool uses_malloc = std::is_same_v<Allocator, std::allocator<T>> && usingJEMalloc();
 
     // ------------------- end of gtl extensions ------------------------------------------------
 
@@ -276,6 +301,7 @@ private:
     typedef typename std::conditional<should_pass_by_value, T, T&&>::type      MT;
 
     static constexpr bool usingStdAllocator = std::is_same_v<Allocator, std::allocator<T>>;
+    static constexpr bool usingMalloc       = uses_malloc;
     typedef std::bool_constant<usingStdAllocator || A::propagate_on_container_move_assignment::value> moveIsSwap;
 
     //===========================================================================
@@ -993,7 +1019,7 @@ public:
         void* p = impl_.b_;
         // xallocx() will shrink to precisely newCapacityBytes (which was generated
         // by goodMallocSize()) if it successfully shrinks in place.
-        if constexpr ((usingJEMalloc() && usingStdAllocator) && newCapacityBytes >= gtl::jemallocMinInPlaceExpandable &&
+        if constexpr (usingMalloc && newCapacityBytes >= gtl::jemallocMinInPlaceExpandable &&
                       xallocx(p, newCapacityBytes, 0, 0) == newCapacityBytes) {
             impl_.z_ += newCap - oldCap;
         } else {
@@ -1025,7 +1051,7 @@ public:
 
 private:
     bool reserve_in_place(size_type n) {
-        if constexpr (usingStdAllocator && usingJEMalloc()) {
+        if constexpr (usingMalloc) {
 
             // jemalloc can never grow in place blocks smaller than 4096 bytes.
             if ((impl_.z_ - impl_.b_) * sizeof(T) < gtl::jemallocMinInPlaceExpandable) {
@@ -1172,7 +1198,7 @@ private:
     template<class... Args>
     void emplace_back_aux(Args&&... args) {
         size_type byte_sz = gtl::goodMallocSize(computePushBackCapacity() * sizeof(T));
-        if constexpr (usingStdAllocator && usingJEMalloc() &&
+        if constexpr (usingMalloc &&
                       ((impl_.z_ - impl_.b_) * sizeof(T) >= gtl::jemallocMinInPlaceExpandable)) {
             // Try to reserve in place.
             // Ask xallocx to allocate in place at least size()+1 and at most sz
@@ -1440,7 +1466,7 @@ private: // we have the private section first because it defines some macros
         T*        position = const_cast<T*>(cpos);
         size_type idx      = size_type(std::distance(impl_.b_, position));
         T*        b;
-        size_type newCap; /* intentionally uninitialized */
+        size_type newCap = 0;
 
         if (fresh) {
             newCap = computeInsertCapacity(n);

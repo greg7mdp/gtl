@@ -346,17 +346,13 @@ TEST(vector, stealing_constructor) {
     using vec_t = gtl::vector<int, Alloc>;
     Alloc alloc;
 
-    int* x;
-    if constexpr (std::is_same_v<Alloc, std::allocator<vec_t::value_type>>) // always the case here, but left as an
-                                                                            // example of what should be done
-        x = (int*)gtl::checkedMalloc(4 * sizeof(vec_t::value_type));
-    else
-        x = std::allocator_traits<Alloc>::allocate(alloc, 4);
-
+    // allocate_detached_storage() allocates the way the vector itself does,
+    // whichever allocator is used.
+    typename vec_t::detached_storage_ptr data = vec_t::allocate_detached_storage(4, alloc);
+    EXPECT_EQ(4u, data.get_deleter().cap);
+    int* x = data.get();
     for (int i = 0; i < 3; ++i)
         *(x + i) = i;
-
-    typename vec_t::detached_storage_ptr data(x, typename vec_t::detached_storage_deleter(alloc, 4));
 
     vec_t v(std::move(data), 3);
     ASSERT_EQ(3u, v.size());
@@ -414,4 +410,24 @@ TEST(vector, steal_data_empty_round_trip) {
     vec_t dst(std::move(data), 0);
     EXPECT_TRUE(dst.empty());
     EXPECT_EQ(0u, dst.capacity());
+}
+
+// with std::allocator (and no jemalloc), the buffer comes from std::allocator,
+// which honors alignments malloc() does not guarantee
+TEST(vector, over_aligned_elements) {
+    struct alignas(64) Wide {
+        int v;
+    };
+    gtl::vector<Wide> v;
+    for (int i = 0; i < 100; ++i) {
+        v.push_back(Wide{ i });
+        ASSERT_EQ(0u, reinterpret_cast<uintptr_t>(v.data()) % 64);
+    }
+    v.shrink_to_fit();
+    EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(v.data()) % 64);
+    EXPECT_EQ(99, v.back().v);
+
+    auto data = gtl::vector<Wide>::allocate_detached_storage(3);
+    EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(data.get()) % 64);
+    EXPECT_EQ(nullptr, gtl::vector<Wide>::allocate_detached_storage(0).get());
 }
