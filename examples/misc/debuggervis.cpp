@@ -11,9 +11,9 @@ using namespace std::string_literals;
 template<class C>
 void check_map() {
     C c;
-    for (size_t i = 0; i < 100; ++i)
+    for (int i = 0; i < 100; ++i)
         c.emplace(std::to_string(i), i);
-    for (size_t i = 1; i < 100; i += 2)
+    for (int i = 1; i < 100; i += 2)
         c.erase(std::to_string(i));
     std::cout << c.size() << " elements\n";
 }
@@ -21,18 +21,18 @@ void check_map() {
 template<class C>
 void check_set() {
    C c;
-    for (size_t i = 0; i < 100; ++i)
+    for (int i = 0; i < 100; ++i)
         c.emplace(i);
-    for (size_t i = 1; i < 100; i += 2)
+    for (int i = 1; i < 100; i += 2)
         c.erase(i);
     std::cout << c.size() << " elements\n";
 }
 
 void check_vector() {
    gtl::vector<int> c;
-    for (size_t i = 0; i < 200; ++i)
+    for (int i = 0; i < 200; ++i)
         c.emplace_back(i);
-    for (size_t i = 1; i < 100; i++)
+    for (int i = 1; i < 100; i++)
        c.erase(c.begin() + 1);
     std::cout << c.size() << " elements\n";
 }

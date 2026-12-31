@@ -75,7 +75,7 @@ static inline uint32_t polymur_bswap32(uint32_t v)
 
 static inline uint64_t polymur_bswap64(uint64_t v)
 {
-    return (((uint64_t)polymur_bswap32(v)) << 32) | polymur_bswap32(v >> 32);
+    return (((uint64_t)polymur_bswap32((uint32_t)v)) << 32) | polymur_bswap32((uint32_t)(v >> 32));
 }
 
 static inline uint32_t polymur_load_le_u32(const uint8_t* p)
