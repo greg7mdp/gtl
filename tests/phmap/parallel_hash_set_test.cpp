@@ -162,7 +162,7 @@ TEST(Table, ReserveBelowSizeShouldNotGrow) {
     for (size_t n = 1; n <= 256; ++n) {
         Set t;
         for (size_t i = 0; i < n; ++i)
-            t.emplace(static_cast<int64_t>(i));
+            t.emplace(static_cast<int>(i));
         auto cap = t.capacity();
         for (size_t i = 0; i < n; ++i) {
             t.reserve(n);
