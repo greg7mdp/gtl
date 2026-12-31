@@ -22,6 +22,7 @@
 #include <numeric>
 #include <cstdlib>
 #include <random>
+#include <string>
 
 using namespace std;
 using namespace gtl;
@@ -363,6 +364,20 @@ TEST(vector, stealing_constructor) {
     EXPECT_EQ(0u, v[0]);
     EXPECT_EQ(1u, v[1]);
     EXPECT_EQ(2u, v[2]);
+}
+
+TEST(vector, emplace_own_element) {
+    // enough capacity, so the elements are moved in place to make room
+    gtl::vector<int> v = { 1, 2, 3 };
+    v.reserve(8);
+    auto it = v.emplace(v.begin(), v.back());
+    EXPECT_EQ(v.begin(), it);
+    EXPECT_EQ((gtl::vector<int>{ 3, 1, 2, 3 }), v);
+
+    gtl::vector<std::string> s = { "one", "two", "three" };
+    s.reserve(8);
+    s.emplace(s.begin() + 1, s[2]);
+    EXPECT_EQ((gtl::vector<std::string>{ "one", "three", "two", "three" }), s);
 }
 
 // gtl extension

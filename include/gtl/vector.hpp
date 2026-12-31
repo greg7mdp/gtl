@@ -1498,8 +1498,14 @@ public:
         return do_real_insert(
             cpos,
             1,
-            [&] { return false; },
-            [&] { return iterator{}; },
+            [&] { return true; }, // args may refer to our own elements, which are about to move
+            [&] {
+                alignas(T) unsigned char buf[sizeof(T)];
+                T*                       tmp = reinterpret_cast<T*>(buf);
+                M_construct(tmp, std::forward<Args>(args)...);
+                scoped_guard cleanup([&] { M_destroy(tmp); });
+                return insert(cpos, std::move(*tmp));
+            },
             [&](iterator start) { M_construct(start, std::forward<Args>(args)...); },
             [&](iterator start) { M_destroy(start); });
     }
