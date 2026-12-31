@@ -76,7 +76,7 @@ public:
         return ptr;
     }
     void deallocate(T* ptr, size_t n) {
-        memset(ptr, 0, n * sizeof(T)); // The freed memory must be unpoisoned.
+        memset(static_cast<void*>(ptr), 0, n * sizeof(T)); // The freed memory must be unpoisoned.
         track_dealloc(ptr);
         return std::allocator<T>().deallocate(ptr, n);
     }

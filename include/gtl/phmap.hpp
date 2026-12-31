@@ -1521,6 +1521,26 @@ private:
 // table will be probed exactly once.
 // ----------------------------------------------------------------------------
 template<class Policy, class Hash, class Eq, class Alloc>
+class raw_hash_set;
+
+// The element type as which raw_hash_set allocates its buffer, see
+// raw_hash_set::buffer_value_t.
+// ----------------------------------------------------------------------------
+template<class Policy, bool = std::is_same_v<typename Policy::is_flat, std::true_type>>
+struct RawHashSetBufferValue {
+    using type = typename Policy::slot_type;
+};
+
+template<class Policy>
+struct RawHashSetBufferValue<Policy, true> {
+    using slot_type = typename Policy::slot_type;
+    using init_type = typename Policy::init_type;
+    using type      = std::conditional_t<sizeof(init_type) == sizeof(slot_type) && alignof(init_type) == alignof(slot_type),
+                                         init_type,
+                                         slot_type>;
+};
+
+template<class Policy, class Hash, class Eq, class Alloc>
 class raw_hash_set {
     using PolicyTraits = hash_policy_traits<Policy>;
     using KeyArgImpl   = KeyArg<IsTransparent<Eq>::value && IsTransparent<Hash>::value>;
@@ -1568,6 +1588,40 @@ private:
     using AllocTraits     = std::allocator_traits<allocator_type>;
     using SlotAlloc       = typename std::allocator_traits<allocator_type>::template rebind_alloc<slot_type>;
     using SlotAllocTraits = typename std::allocator_traits<allocator_type>::template rebind_traits<slot_type>;
+
+    // The ctrl bytes and the slots share one buffer (see MakeLayout()). It is
+    // allocated as a whole number of `buffer_value_type` elements, through the
+    // allocator rebound to that type, so that extract() can hand it over to a
+    // `gtl::vector<buffer_value_type>`, which deallocates it the same way. For
+    // flat tables this is `init_type` (`T` for sets, `std::pair<K, V>` for
+    // maps), which has the size and alignment of `slot_type`.
+    // These are templates so that they are only evaluated inside member
+    // function bodies: a node table may be declared with an incomplete type.
+    // -------------------------------------------------------------------------
+    template<class P = Policy>
+    using buffer_value_t    = typename RawHashSetBufferValue<P>::type;
+    template<class P = Policy>
+    using BufferAlloc       = typename std::allocator_traits<allocator_type>::template rebind_alloc<buffer_value_t<P>>;
+    template<class P = Policy>
+    using BufferAllocTraits = typename std::allocator_traits<allocator_type>::template rebind_traits<buffer_value_t<P>>;
+
+    template<class P = Policy>
+    static size_t BufferCount(size_t capacity) {
+        using B = buffer_value_t<P>;
+        static_assert(Layout::Alignment() <= alignof(B));
+        return (MakeLayout(capacity).AllocSize() + sizeof(B) - 1) / sizeof(B);
+    }
+
+    char* allocate_buffer(size_t capacity) {
+        BufferAlloc<> a(alloc_ref());
+        // `&*` below to support custom pointers such as boost offset_ptr.
+        return reinterpret_cast<char*>(&*BufferAllocTraits<>::allocate(a, BufferCount(capacity)));
+    }
+
+    void deallocate_buffer(void* mem, size_t capacity) {
+        BufferAlloc<> a(alloc_ref());
+        BufferAllocTraits<>::deallocate(a, static_cast<buffer_value_t<>*>(mem), BufferCount(capacity));
+    }
 
     static_assert(std::is_lvalue_reference_v<reference>, "Policy::element() must return a reference");
 
@@ -2666,7 +2720,7 @@ private:
         if (std::is_same_v<SlotAlloc, std::allocator<slot_type>> && slots_ == nullptr) {}
 
         auto  layout = MakeLayout(new_capacity);
-        char* mem    = static_cast<char*>(Allocate<Layout::Alignment()>(&alloc_ref(), layout.AllocSize()));
+        char* mem    = allocate_buffer(new_capacity);
         ctrl_        = reinterpret_cast<ctrl_t*>(layout.template Pointer<0>(mem));
         slots_       = layout.template Pointer<1>(mem);
         reset_ctrl(new_capacity);
@@ -2686,10 +2740,9 @@ private:
                 }
             }
         }
-        auto layout = MakeLayout(capacity_);
         // Unpoison before returning the memory to the allocator.
         SanitizerUnpoisonMemoryRegion(slots_, sizeof(slot_type) * capacity_);
-        Deallocate<Layout::Alignment()>(&alloc_ref(), ctrl_, layout.AllocSize());
+        deallocate_buffer(ctrl_, capacity_);
         ctrl_         = EmptyGroup<std_alloc_t>();
         slots_        = nullptr;
         size_         = 0;
@@ -2716,8 +2769,7 @@ private:
         }
         if (old_capacity) {
             SanitizerUnpoisonMemoryRegion(old_slots, sizeof(slot_type) * old_capacity);
-            auto layout = MakeLayout(old_capacity);
-            Deallocate<Layout::Alignment()>(&alloc_ref(), old_ctrl, layout.AllocSize());
+            deallocate_buffer(old_ctrl, old_capacity);
         }
     }
 
@@ -5229,8 +5281,7 @@ struct HashtableDebugAccess<Set, std::enable_if_t<has_member_type_raw_hash_set<S
         size_t capacity = c.capacity_;
         if (capacity == 0)
             return 0;
-        auto   layout = Set::MakeLayout(capacity);
-        size_t m      = layout.AllocSize();
+        size_t m        = Set::BufferCount(capacity) * sizeof(typename Set::template buffer_value_t<>);
 
         size_t per_slot = Traits::space_used(static_cast<const Slot*>(nullptr));
         if (per_slot != ~size_t{}) {
@@ -5249,8 +5300,7 @@ struct HashtableDebugAccess<Set, std::enable_if_t<has_member_type_raw_hash_set<S
         size_t capacity = GrowthToLowerboundCapacity(size);
         if (capacity == 0)
             return 0;
-        auto   layout   = Set::MakeLayout(NormalizeCapacity(capacity));
-        size_t m        = layout.AllocSize();
+        size_t m = Set::BufferCount(NormalizeCapacity(capacity)) * sizeof(typename Set::template buffer_value_t<>);
         size_t per_slot = Traits::space_used(static_cast<const Slot*>(nullptr));
         if (per_slot != ~size_t{}) {
             m += per_slot * size;
