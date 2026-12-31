@@ -412,12 +412,20 @@ TEST(vector, steal_data_empty_round_trip) {
     EXPECT_EQ(0u, dst.capacity());
 }
 
+#ifdef _MSC_VER
+    #pragma warning(push)
+    #pragma warning(disable : 4324) // structure was padded due to alignment specifier
+#endif
+struct alignas(64) Wide {
+    int v;
+};
+#ifdef _MSC_VER
+    #pragma warning(pop)
+#endif
+
 // with std::allocator (and no jemalloc), the buffer comes from std::allocator,
 // which honors alignments malloc() does not guarantee
 TEST(vector, over_aligned_elements) {
-    struct alignas(64) Wide {
-        int v;
-    };
     gtl::vector<Wide> v;
     for (int i = 0; i < 100; ++i) {
         v.push_back(Wide{ i });

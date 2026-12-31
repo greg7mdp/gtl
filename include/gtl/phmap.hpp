@@ -127,6 +127,17 @@
 #include "phmap_fwd_decl.hpp"
 #include "phmap_utils.hpp"
 
+// gtl::vector, returned by raw_hash_set::extract(), needs exceptions. Without
+// them phmap.hpp still compiles, but extract() cannot be used.
+#ifdef GTL_HAVE_EXCEPTIONS
+    #include "vector.hpp"
+#else
+namespace gtl {
+template<class T, class Allocator>
+class vector;
+}
+#endif
+
 #include <string_view>
 #if GTL_HAS_PMR
     #include <memory_resource>
@@ -1540,6 +1551,17 @@ struct RawHashSetBufferValue<Policy, true> {
                                          slot_type>;
 };
 
+// Whether a T can be moved to another address with memcpy(), without running
+// its move constructor and destructor. std::pair is never trivially copyable,
+// but a pair of trivially copyable types can be relocated this way.
+// ----------------------------------------------------------------------------
+template<class T>
+struct IsTriviallyRelocatable : std::is_trivially_copyable<T> {};
+
+template<class A, class B>
+struct IsTriviallyRelocatable<std::pair<A, B>>
+    : std::bool_constant<std::is_trivially_copyable_v<A> && std::is_trivially_copyable_v<B>> {};
+
 template<class Policy, class Hash, class Eq, class Alloc>
 class raw_hash_set {
     using PolicyTraits = hash_policy_traits<Policy>;
@@ -2383,6 +2405,134 @@ public:
         return it == end() ? node_type() : extract(const_iterator{ it });
     }
 
+    // Moves all the elements into a gtl::vector, in unspecified order, and
+    // leaves the table empty: `auto v = std::move(set).extract();`
+    //
+    // Only for flat (non-node, non-parallel) tables. For maps, the elements are
+    // `std::pair<K, V>`, so that the vector can be sorted.
+    //
+    // Whenever possible the vector takes over the table's buffer: the elements
+    // are moved to its start, over the ctrl bytes, so that no memory is
+    // allocated, and the vector's capacity is the size of the whole buffer.
+    // Call shrink_to_fit() on the vector to release the excess. Otherwise
+    // (with jemalloc and std::allocator, or a small table holding large
+    // elements which cannot be relocated with memcpy()), the elements are moved
+    // into a new vector of exactly size() elements.
+    //
+    // If moving an element throws, the remaining elements are destroyed, the
+    // table is left empty, and the exception propagates.
+    // -------------------------------------------------------------------------
+    template<class P = Policy>
+    gtl::vector<buffer_value_t<P>, BufferAlloc<P>> extract() && {
+        static_assert(std::is_same_v<typename P::is_flat, std::true_type> && std::is_same_v<buffer_value_t<P>, init_type>,
+                      "extract() is only available for flat hash sets and maps");
+        using T   = buffer_value_t<P>;
+        using AT  = BufferAllocTraits<P>;
+        using Vec = gtl::vector<T, BufferAlloc<P>>;
+
+        BufferAlloc<P> alloc(alloc_ref());
+        if (capacity_ == 0)
+            return Vec(alloc);
+
+        constexpr bool relocatable = IsTriviallyRelocatable<T>::value;
+        // with jemalloc, gtl::vector allocates with malloc() when it uses
+        // std::allocator, so it cannot release our buffer (see vector::uses_malloc)
+        constexpr bool vector_uses_malloc = Vec::uses_malloc;
+
+        char* const  mem = reinterpret_cast<char*>(ctrl_);
+        T* const     out = reinterpret_cast<T*>(mem); // the buffer was allocated as an array of T
+        const size_t gap = static_cast<size_t>(reinterpret_cast<char*>(slots_) - mem);
+        const size_t n   = size_;
+        const size_t cap = capacity_;
+
+        SanitizerUnpoisonMemoryRegion(slots_, sizeof(slot_type) * cap);
+
+        // On exception, each catch block below destroys the elements which are
+        // still live, then releases the buffer, leaving the table empty.
+        if (vector_uses_malloc || (!relocatable && gap < sizeof(T))) {
+            // Move the elements into a new vector. Moving them to the start of
+            // the buffer would construct each of them over itself when `gap` is
+            // smaller than an element.
+            auto   storage = Vec::allocate_detached_storage(n, alloc);
+            size_t i = 0, k = 0;
+            GTL_INTERNAL_TRY {
+                for (; i != cap; ++i) {
+                    if (IsFull(ctrl_[i])) {
+                        P::transfer_out(&alloc_ref(), storage.get() + k, slots_ + i);
+                        ++k;
+                    }
+                }
+            }
+            GTL_INTERNAL_CATCH_ANY {
+                // slot i was not moved from, the new element k was not constructed
+                for (size_t m = 0; m != k; ++m)
+                    AT::destroy(alloc, storage.get() + m);
+                for (size_t m = i; m != cap; ++m)
+                    if (IsFull(ctrl_[m]))
+                        PolicyTraits::destroy(&alloc_ref(), slots_ + m);
+                release_buffer();
+                GTL_INTERNAL_RETHROW;
+            }
+            release_buffer();
+            return Vec(std::move(storage), n);
+        }
+
+        // 1. Pack the elements at the start of the slots, leaving the ctrl
+        //    bytes intact as long as we need them to find the full slots.
+        size_t i = 0, j = 0;
+        GTL_INTERNAL_TRY {
+            for (; i != cap; ++i) {
+                if (!IsFull(ctrl_[i]))
+                    continue;
+                if (i != j) {
+                    if constexpr (relocatable)
+                        std::memcpy(static_cast<void*>(slots_ + j), static_cast<const void*>(slots_ + i), sizeof(slot_type));
+                    else
+                        PolicyTraits::transfer(&alloc_ref(), slots_ + j, slots_ + i);
+                }
+                ++j;
+            }
+        }
+        GTL_INTERNAL_CATCH_ANY {
+            // slots [0, j) and the full slots from i on are live, slot j is not
+            for (size_t m = 0; m != j; ++m)
+                PolicyTraits::destroy(&alloc_ref(), slots_ + m);
+            for (size_t m = i; m != cap; ++m)
+                if (IsFull(ctrl_[m]))
+                    PolicyTraits::destroy(&alloc_ref(), slots_ + m);
+            release_buffer();
+            GTL_INTERNAL_RETHROW;
+        }
+        assert(j == n);
+
+        // 2. Move the packed elements down to the start of the buffer, over the
+        //    ctrl bytes. Since `gap >= sizeof(T)` when the elements are moved
+        //    one by one, element k never overlaps the slots from k on.
+        if constexpr (relocatable) {
+            std::memmove(static_cast<void*>(out), static_cast<const void*>(slots_), n * sizeof(T));
+        } else {
+            size_t k = 0;
+            GTL_INTERNAL_TRY {
+                for (; k != n; ++k)
+                    P::transfer_out(&alloc_ref(), out + k, slots_ + k);
+            }
+            GTL_INTERNAL_CATCH_ANY {
+                // elements [0, k) and slots [k, n) are live, element k is not
+                for (size_t m = 0; m != k; ++m)
+                    AT::destroy(alloc, out + m);
+                for (size_t m = k; m != n; ++m)
+                    PolicyTraits::destroy(&alloc_ref(), slots_ + m);
+                release_buffer();
+                GTL_INTERNAL_RETHROW;
+            }
+        }
+
+        // 3. Hand the buffer over to the vector, with its full allocated size.
+        typename Vec::detached_storage_ptr storage(out, typename Vec::detached_storage_deleter(alloc, BufferCount<P>(cap)));
+        reset_to_empty();
+        return Vec(std::move(storage), n);
+    }
+
     void swap(raw_hash_set& that) noexcept(std::is_nothrow_swappable_v<hasher> &&
                                            std::is_nothrow_swappable_v<key_equal> &&
                                            (!AllocTraits::propagate_on_container_swap::value ||
@@ -2740,9 +2890,21 @@ private:
                 }
             }
         }
+        release_buffer();
+    }
+
+    // Releases the buffer, whose elements must have been destroyed or moved
+    // out already, and leaves the table empty.
+    void release_buffer() {
+        assert(capacity_);
         // Unpoison before returning the memory to the allocator.
         SanitizerUnpoisonMemoryRegion(slots_, sizeof(slot_type) * capacity_);
         deallocate_buffer(ctrl_, capacity_);
+        reset_to_empty();
+    }
+
+    // Leaves the table empty, without touching its buffer.
+    void reset_to_empty() {
         ctrl_         = EmptyGroup<std_alloc_t>();
         slots_        = nullptr;
         size_         = 0;
@@ -4967,6 +5129,12 @@ struct FlatHashSetPolicy {
         destroy(alloc, old_slot);
     }
 
+    // used by raw_hash_set::extract()
+    template<class Allocator>
+    static void transfer_out(Allocator* alloc, init_type* dest, slot_type* slot) {
+        transfer(alloc, dest, slot);
+    }
+
     static T& element(slot_type* slot) { return *slot; }
 
     template<class F, class... Args>
@@ -5002,6 +5170,12 @@ struct FlatHashMapPolicy {
     template<class Allocator>
     static void transfer(Allocator* alloc, slot_type* new_slot, slot_type* old_slot) {
         slot_policy::transfer(alloc, new_slot, old_slot);
+    }
+
+    // used by raw_hash_set::extract()
+    template<class Allocator>
+    static void transfer_out(Allocator* alloc, init_type* dest, slot_type* slot) {
+        slot_policy::transfer_out(alloc, dest, slot);
     }
 
     template<class F, class... Args>

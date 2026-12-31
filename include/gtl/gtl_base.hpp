@@ -234,6 +234,19 @@ public:
         destroy(alloc, old_slot);
     }
 
+    // Move-constructs a `mutable_value_type` at `dest` from the element in
+    // `slot`, then destroys the slot. The key is moved when it is mutable,
+    // copied otherwise.
+    template<class Allocator>
+    static void transfer_out(Allocator* alloc, mutable_value_type* dest, slot_type* slot) {
+        if (kMutableKeys::value) {
+            std::allocator_traits<Allocator>::construct(*alloc, dest, std::move(slot->mutable_value));
+        } else {
+            std::allocator_traits<Allocator>::construct(*alloc, dest, std::move(slot->value));
+        }
+        destroy(alloc, slot);
+    }
+
     template<class Allocator>
     static void swap(Allocator* alloc, slot_type* a, slot_type* b) {
         if (kMutableKeys::value) {

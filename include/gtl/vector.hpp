@@ -1184,7 +1184,7 @@ private:
 
     size_type computePushBackCapacity() const {
         if (capacity() == 0) {
-            return std::max(64 / sizeof(T), size_type(1));
+            return (std::max)(64 / sizeof(T), size_type(1));
         }
         if (capacity() < gtl::jemallocMinInPlaceExpandable / sizeof(T)) {
             return capacity() * 2;
@@ -1302,7 +1302,7 @@ private: // we have the private section first because it defines some macros
     bool isValid(const_iterator it) { return cbegin() <= it && it <= cend(); }
 
     size_type computeInsertCapacity(size_type n) {
-        size_type nc = std::max(computePushBackCapacity(), size() + n);
+        size_type nc = (std::max)(computePushBackCapacity(), size() + n);
         size_type ac = gtl::goodMallocSize(nc * sizeof(T)) / sizeof(T);
         return ac;
     }

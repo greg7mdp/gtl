@@ -175,6 +175,15 @@ When an ordering is not needed, a hash container is typically a better choice th
 
 [Gtl](https://github.com/greg7mdp/gtl) provides a `gtl::vector` class, which is an alternative to `std::vector`. This class is closely derived from [Folly's](https://github.com/facebook/folly) `fbvector`.
 
+A `gtl::flat_hash_set` or `gtl::flat_hash_map` can hand its elements over to a `gtl::vector` with `extract()`, without allocating memory in most cases: the elements are moved to the start of the hash table's buffer, which the vector takes over. For maps the elements are `std::pair<K, V>` (with a non-const key), so the vector can be sorted. The vector's capacity is the size of the whole buffer; call `shrink_to_fit()` to release the excess.
+
+```c++
+gtl::flat_hash_map<std::string, int> counts;
+// ... fill counts
+auto v = std::move(counts).extract(); // gtl::vector<std::pair<std::string, int>>, counts is left empty
+std::sort(v.begin(), v.end());
+```
+
 ## bit_vector (or dynamic bitset)
 
 [Gtl](https://github.com/greg7mdp/gtl) provides a `gtl::bit_vector` class, which is an alternative to `std::vector<bool>` or `std::bitset`, as it provides both dynamic resizing, and a good assortment of bit manipulation primitives.
