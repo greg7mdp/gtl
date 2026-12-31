@@ -182,7 +182,7 @@ if (GTL_BUILD_TESTS)
     gtl_cc_test(NAME extract SRCS "tests/phmap/extract_test.cpp" DEPS ${GTL_GTEST_LIBS})
 
     ## --------------- btree -----------------------------------------------
-    gtl_cc_test(NAME btree SRCS "tests/btree/btree_test.cpp" DEPS ${GTL_GTEST_LIBS})
+    gtl_cc_test(NAME btree SRCS "tests/btree/btree_test.cpp" DEPS ${GTL_GTEST_LIBS} DISCOVER)
 
     ## --------------- misc -----------------------------------------------
     gtl_cc_test(NAME intrusive SRCS "tests/misc/intrusive_test.cpp" DEPS ${GTL_GTEST_LIBS})
