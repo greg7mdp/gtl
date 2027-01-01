@@ -219,13 +219,18 @@ public:
 
     // The map stores iterators into the per-submap lists, so a copy needs its
     // own lists, and a map which refers to them. Moving keeps them valid.
+    // Each submap of the source is locked while it is copied.
     mt_memoize_lru(const mt_memoize_lru& o)
         : _f(o._f)
         , _max_size(o._max_size) {
+        reserve(_max_size * num_submaps); // as the constructor does
         for (size_t i = 0; i < num_submaps; ++i) {
+            using src_inner_type = std::remove_cvref_t<decltype(o._cache.get_inner(i))>;
+            auto& src            = const_cast<src_inner_type&>(o._cache.get_inner(i));
+            typename src_inner_type::SharedLock lock(src);
+
             auto& inner = _cache.get_inner(i);
-            inner.aux_  = list_type(o._cache.get_inner(i).aux_);
-            inner.set_.reserve(inner.aux_.size());
+            inner.aux_  = list_type(src.aux_);
             for (auto it = inner.aux_.begin(); it != inner.aux_.end(); ++it)
                 inner.set_.emplace(it->first, it);
         }
