@@ -116,7 +116,16 @@ public:
 
     void   clear() { _cache.clear(); }
     void   reserve(size_t n) { _cache.reserve(size_t(n * 1.1f)); }
-    void   set_cache_size(size_t max_size) { _max_size = (max_size / num_submaps > 0) ? (max_size / num_submaps) : (max_size > 0 ? 1 : 0); }
+    void   set_cache_size(size_t max_size) {
+        _max_size = (max_size / num_submaps > 0) ? (max_size / num_submaps) : (max_size > 0 ? 1 : 0);
+        // inserting evicts a single entry, so when the cache shrinks the excess has to be removed here
+        for (size_t i = 0; i < num_submaps; ++i) {
+            auto&           inner = _cache.get_inner(i);
+            std::lock_guard lock(inner);
+            for (list_type& l = inner.aux_; l.size() > _max_size; l.pop_back())
+                inner.set_.erase(l.back().first);
+        }
+    }
     size_t size() const { return _cache.size(); }
 
 private:

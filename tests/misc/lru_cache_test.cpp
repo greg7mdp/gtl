@@ -150,6 +150,55 @@ TEST(CacheTest, BoundaryCapacityOneAndTwo) {
     EXPECT_TRUE(cache2.contains(4));
 }
 
+TEST(CacheTest, SetCacheSizeEvictsLeastRecent) {
+    gtl::lru_cache<int, int> cache(10);
+    for (int i = 0; i < 10; ++i)
+        cache.insert(i, i * 10);
+    EXPECT_EQ(0, *cache.get(0)); // 0 becomes the most recent
+
+    cache.set_cache_size(3);
+    EXPECT_EQ(3u, cache.size());
+    for (int i : { 0, 8, 9 })
+        EXPECT_EQ(i * 10, *cache.get(i));
+
+    cache.insert(10, 100); // 0 is the oldest
+    EXPECT_EQ(3u, cache.size());
+    EXPECT_FALSE(cache.exists(0));
+
+    cache.set_cache_size(5); // growing keeps everything
+    cache.insert(11, 110);
+    cache.insert(12, 120);
+    EXPECT_EQ(5u, cache.size());
+    EXPECT_TRUE(cache.exists(8));
+}
+
+TEST(CacheTest, mtSetCacheSizeShrinks) {
+    gtl::mt_lru_cache<int, int> cache(64 * 20);
+    for (int i = 0; i < 10000; ++i)
+        cache.insert(i, i);
+    EXPECT_EQ(64u * 20u, cache.size());
+
+    cache.set_cache_size(64 * 2);
+    EXPECT_EQ(64u * 2u, cache.size());
+}
+
+TEST(MemoizeLruTest, SetCacheSizeEvictsLeastRecent) {
+    auto                                 square = [](int x) { return x * x; };
+    gtl::memoize_lru<decltype(square), 0> memoized(square, 10);
+    for (int i = 0; i < 10; ++i)
+        memoized(i);
+
+    memoized.set_cache_size(3);
+    EXPECT_EQ(3u, memoized.size());
+    EXPECT_FALSE(memoized.contains(6).has_value());
+    for (int i : { 7, 8, 9 })
+        EXPECT_EQ(i * i, memoized.contains(i));
+
+    EXPECT_EQ(100, memoized(10));
+    EXPECT_EQ(3u, memoized.size());
+    EXPECT_FALSE(memoized.contains(7).has_value());
+}
+
 TEST(CacheTest, ConstContainsAndExists) {
     gtl::lru_cache<int, int> cache(5);
     cache.insert(42, 100);
