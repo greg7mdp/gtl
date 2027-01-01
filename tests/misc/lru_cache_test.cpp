@@ -1,7 +1,9 @@
 #include "gtest/gtest.h"
+#include <functional>
 #include <gtl/lru_cache.hpp>
 #include <gtl/memoize.hpp>
 #include <limits>
+#include <memory>
 
 constexpr int CACHETEST1_NUM_OF_RECORDS = 100;
 constexpr int CACHETEST1_CACHE_CAPACITY = 50;
@@ -181,6 +183,63 @@ TEST(MemoizeLruTest, BoundaryCapacityOneAndTwo) {
     EXPECT_FALSE(memoized2.contains(1).has_value());
     EXPECT_TRUE(memoized2.contains(2).has_value());
     EXPECT_TRUE(memoized2.contains(3).has_value());
+}
+
+template<class Memoized>
+static void CheckCopiedCache(Memoized& copy, int& calls) {
+    // holds 1, 2 and 3, 1 being the most recent
+    calls = 0;
+    EXPECT_EQ(3u, copy.size());
+    EXPECT_EQ(10, copy(1));
+    EXPECT_EQ(30, copy(3));
+    EXPECT_EQ(0, calls);
+
+    EXPECT_EQ(40, copy(4)); // evicts 2
+    EXPECT_EQ(1, calls);
+    EXPECT_EQ(3u, copy.size());
+    EXPECT_FALSE(copy.contains(2).has_value());
+}
+
+TEST(MemoizeLruTest, CopyHasItsOwnCache) {
+    static int calls = 0;
+    auto       fn    = [](int x) { ++calls; return x * 10; };
+    using memo       = gtl::memoize_lru<decltype(fn), 0>;
+
+    auto source = std::make_unique<memo>(fn, 3);
+    for (int i : { 1, 2, 3, 1 })
+        (*source)(i);
+
+    memo copy(*source);
+    memo assigned(fn, 1);
+    assigned(7);
+    assigned = *source;
+
+    CheckCopiedCache(copy, calls);
+    EXPECT_TRUE(source->contains(2).has_value()); // not affected by the copy
+    source.reset();
+    CheckCopiedCache(assigned, calls);
+}
+
+TEST(MemoizeLruTest, CopiedStdFunction) {
+    auto                    square = [](int x) { return x * x; };
+    std::function<int(int)> copy;
+    {
+        std::function<int(int)> f = gtl::mt_memoize_lru<decltype(square)>(square, 1000);
+        for (int i = 0; i < 100; ++i)
+            f(i);
+        copy = f;
+    }
+    for (int i = 0; i < 100; ++i)
+        EXPECT_EQ(i * i, copy(i));
+}
+
+TEST(MemoizeLruTest, CopyAndMoveTraits) {
+    int  n       = 0;
+    auto capture = [&n](int x) { return x + n; };
+    using memo   = gtl::memoize_lru<decltype(capture)>;
+    EXPECT_TRUE(std::is_copy_constructible_v<memo>);
+    EXPECT_TRUE(std::is_move_constructible_v<memo>);
+    EXPECT_FALSE(std::is_copy_assignable_v<memo>); // like the lambda itself
 }
 
 TEST(CacheTest, MoveConstructKeepsRecencyLists) {

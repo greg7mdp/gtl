@@ -217,6 +217,29 @@ public:
         assert(_max_size > 0);
     }
 
+    // The map stores iterators into the per-submap lists, so a copy needs its
+    // own lists, and a map which refers to them. Moving keeps them valid.
+    mt_memoize_lru(const mt_memoize_lru& o)
+        : _f(o._f)
+        , _max_size(o._max_size) {
+        for (size_t i = 0; i < num_submaps; ++i) {
+            auto& inner = _cache.get_inner(i);
+            inner.aux_  = list_type(o._cache.get_inner(i).aux_);
+            inner.set_.reserve(inner.aux_.size());
+            for (auto it = inner.aux_.begin(); it != inner.aux_.end(); ++it)
+                inner.set_.emplace(it->first, it);
+        }
+    }
+
+    mt_memoize_lru& operator=(const mt_memoize_lru& o)
+        requires std::is_move_assignable_v<F>
+    {
+        return *this = mt_memoize_lru(o);
+    }
+
+    mt_memoize_lru(mt_memoize_lru&&)            = default;
+    mt_memoize_lru& operator=(mt_memoize_lru&&) = default;
+
     std::optional<result_type> contains(Args... args) {
         key_type key(args...);
         if (result_type res; _cache.if_contains(key, [&](const auto& v, list_type&) { res = v.second->second; }))
