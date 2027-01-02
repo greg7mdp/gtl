@@ -2293,8 +2293,11 @@ public:
 
     template<class K = key_type, class F, class C>
     decltype(auto) lazy_emplace_at(size_t& idx, F&& f, C& c) {
-        slot_type* slot = slots_ + idx;
-        return std::forward<F>(f)(constructor(&alloc_ref(), &slot), c);
+        PrepareInsertGuard guard(this, idx);
+        slot_type*         slot = slots_ + idx;
+        decltype(auto)     res  = std::forward<F>(f)(constructor(&alloc_ref(), &slot), c);
+        guard.release();
+        return res;
     }
 
     template<class K = key_type, class F>
