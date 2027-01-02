@@ -4,6 +4,7 @@
 #include <gtl/memoize.hpp>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 
 constexpr int CACHETEST1_NUM_OF_RECORDS = 100;
 constexpr int CACHETEST1_CACHE_CAPACITY = 50;
@@ -247,6 +248,27 @@ static void CheckCopiedCache(Memoized& copy, int& calls) {
     EXPECT_EQ(1, calls);
     EXPECT_EQ(3u, copy.size());
     EXPECT_FALSE(copy.contains(2).has_value());
+}
+
+// If the memoized function throws, nothing is stored.
+TEST(MemoizeLruTest, ThrowingFunctionStoresNothing) {
+    bool fail = true;
+    auto fn   = [&](int i) {
+        if (fail)
+            throw std::runtime_error("no result");
+        return i * 2;
+    };
+    gtl::mt_memoize_lru<decltype(fn), 0> memoized(fn, 4);
+
+    for (int i = 0; i < 100; ++i)
+        EXPECT_THROW(memoized(i), std::runtime_error);
+    EXPECT_EQ(memoized.size(), 0u);
+    EXPECT_FALSE(memoized.contains(1).has_value());
+
+    fail = false;
+    for (int i = 0; i < 10; ++i)
+        EXPECT_EQ(memoized(i), i * 2);
+    EXPECT_EQ(memoized.size(), 4u);
 }
 
 TEST(MemoizeLruTest, CopyHasItsOwnCache) {
